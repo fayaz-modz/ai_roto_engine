@@ -1,0 +1,146 @@
+name: Build & Release AI Roto Engine
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux x86_64
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            artifact_name: ai_roto_engine-linux-x86_64
+            bin_name: ai_roto
+            lib_pattern: "libai_roto.so*"
+            use_cross_gcc: false
+
+          # Linux ARM64
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            artifact_name: ai_roto_engine-linux-arm64
+            bin_name: ai_roto
+            lib_pattern: "libai_roto.so*"
+            use_cross_gcc: true
+
+          # Windows x86_64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact_name: ai_roto_engine-windows-x86_64
+            bin_name: ai_roto.exe
+            lib_pattern: "*.dll"
+            use_cross_gcc: false
+
+          # Windows ARM64
+          - os: windows-latest
+            target: aarch64-pc-windows-msvc
+            artifact_name: ai_roto_engine-windows-arm64
+            bin_name: ai_roto.exe
+            lib_pattern: "*.dll"
+            use_cross_gcc: false
+
+          # macOS Apple Silicon (ARM64)
+          - os: macos-14
+            target: aarch64-apple-darwin
+            artifact_name: ai_roto_engine-macos-arm64
+            bin_name: ai_roto
+            lib_pattern: "libai_roto*.dylib"
+            use_cross_gcc: false
+
+          # macOS Intel (x86_64)
+          - os: macos-13
+            target: x86_64-apple-darwin
+            artifact_name: ai_roto_engine-macos-x86_64
+            bin_name: ai_roto
+            lib_pattern: "libai_roto*.dylib"
+            use_cross_gcc: false
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux ARM64 Cross Compiler
+        if: matrix.use_cross_gcc
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build engine (Release)
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+          CXX_aarch64_unknown_linux_gnu: aarch64-linux-gnu-g++
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Stage Artifacts (Linux / macOS)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p dist/include
+          cp -v target/${{ matrix.target }}/release/${{ matrix.bin_name }} dist/ || true
+          cp -v target/${{ matrix.target }}/release/${{ matrix.lib_pattern }} dist/ || true
+          cp -v target/${{ matrix.target }}/release/*onnxruntime* dist/ || true
+          cp -v target/${{ matrix.target }}/release/*dawn* dist/ || true
+          cp -v include/* dist/include/ || true
+          cd dist && tar -czvf ../${{ matrix.artifact_name }}.tar.gz *
+
+      - name: Stage Artifacts (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p dist/include
+          cp -v target/${{ matrix.target }}/release/${{ matrix.bin_name }} dist/ || true
+          cp -v target/${{ matrix.target }}/release/${{ matrix.lib_pattern }} dist/ || true
+          cp -v include/* dist/include/ || true
+          cd dist && 7z a -tzip ../${{ matrix.artifact_name }}.zip *
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: |
+            ${{ matrix.artifact_name }}.tar.gz
+            ${{ matrix.artifact_name }}.zip
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release_artifacts
+
+      - name: Flatten release artifacts
+        run: |
+          mkdir -p release_assets
+          find release_artifacts -type f \( -name "*.tar.gz" -o -name "*.zip" \) -exec cp -v {} release_assets/ \;
+          ls -lh release_assets/
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release_assets/*
+          generate_release_notes: true
