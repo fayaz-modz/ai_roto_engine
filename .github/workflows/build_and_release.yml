@@ -59,14 +59,6 @@ jobs:
             lib_pattern: "libai_roto*.dylib"
             use_cross_gcc: false
 
-          # macOS Intel (x86_64)
-          - os: macos-14
-            target: x86_64-apple-darwin
-            artifact_name: ai_roto_engine-macos-x86_64
-            bin_name: ai_roto
-            lib_pattern: "libai_roto*.dylib"
-            use_cross_gcc: false
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
