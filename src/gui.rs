@@ -604,7 +604,7 @@ impl eframe::App for RotoApp {
                                 };
 
                                 painter.circle_filled(pt_pos, 5.0, color);
-                                painter.circle_stroke(pt_pos, 5.0, Stroke::new(1.5, Color32::WHITE));
+                                painter.circle_stroke(pt_pos, 5.0, Stroke::new(1.5_f32, Color32::WHITE));
                             }
                         }
                     }

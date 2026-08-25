@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
-use image::{GenericImageView, RgbImage};
+use image::RgbImage;
 
 pub struct VideoSource {
     pub path: PathBuf,
