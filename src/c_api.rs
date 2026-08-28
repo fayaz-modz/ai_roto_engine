@@ -80,6 +80,7 @@ pub extern "C" fn ai_roto_segment_rgba(
     points_y: *const c_float,
     points_label: *const c_int,
     num_points: c_int,
+    max_dim: c_int,
     out_mask: *mut c_uchar,
 ) -> c_int {
     if image_rgba.is_null() || out_mask.is_null() || width <= 0 || height <= 0 {
@@ -118,7 +119,8 @@ pub extern "C" fn ai_roto_segment_rgba(
         }
     }
 
-    match seg.predict_rgba_raw(rgba_slice, w, h, &points, true) {
+    let max_d = if max_dim <= 0 { None } else { Some(max_dim as usize) };
+    match seg.predict_rgba_raw(rgba_slice, w, h, &points, max_d, true) {
         Ok(mask_vec) => {
             let out_slice_mut = unsafe { std::slice::from_raw_parts_mut(out_mask, num_pixels) };
             let mut positive_count = 0i32;
@@ -133,6 +135,7 @@ pub extern "C" fn ai_roto_segment_rgba(
         Err(_) => -5,
     }
 }
+
 
 #[no_mangle]
 pub extern "C" fn ai_roto_refine_feather_rgba(

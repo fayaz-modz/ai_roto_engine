@@ -111,7 +111,8 @@ impl TrackerSession {
         }
 
         let seg = self.segmenter.as_mut().ok_or("RITM segmenter model not loaded")?;
-        let mask = seg.predict_rgb(img, &points)?;
+        let mask = seg.predict_rgb(img, &points, Some(960))?;
+
 
         if let Some(layer) = self.get_layer_mut(layer_id) {
             layer.keyframe_masks.insert(frame_idx, mask.clone());
@@ -189,8 +190,9 @@ impl TrackerSession {
             } else if let Some(pts) = layer.points_per_frame.get(&frame_idx).cloned() {
                 if !pts.is_empty() && self.segmenter.is_some() {
                     let seg = self.segmenter.as_mut().unwrap();
-                    let mask = seg.predict_rgb(img, &pts)?;
+                    let mask = seg.predict_rgb(img, &pts, Some(960))?;
                     layer.keyframe_masks.insert(frame_idx, mask.clone());
+
                     let _ = cutie.memorize_mask(&feat, &mask, frame_idx, mem);
                     mask
                 } else if !mem.keys.is_empty() {

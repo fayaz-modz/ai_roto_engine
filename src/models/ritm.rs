@@ -14,11 +14,15 @@ impl RitmSegmenter {
         Ok(Self { session })
     }
 
-    pub fn predict_rgb(&mut self, img: &RgbImage, points: &[Point]) -> Result<GrayImage, String> {
+    pub fn predict_rgb(&mut self, img: &RgbImage, points: &[Point], max_dim: Option<usize>) -> Result<GrayImage, String> {
         let (orig_w, orig_h) = img.dimensions();
-        let max_dim = 960.0f32;
-        let orig_max = (orig_w.max(orig_h)) as f32;
-        let scale = if orig_max > max_dim { max_dim / orig_max } else { 1.0f32 };
+        let scale = match max_dim {
+            Some(m) if m > 0 => {
+                let orig_max = (orig_w.max(orig_h)) as f32;
+                if orig_max > m as f32 { m as f32 / orig_max } else { 1.0f32 }
+            }
+            _ => 1.0f32,
+        };
         let model_w = (((orig_w as f32 * scale).round() as usize).max(32) / 16) * 16;
         let model_h = (((orig_h as f32 * scale).round() as usize).max(32) / 16) * 16;
 
@@ -112,11 +116,16 @@ impl RitmSegmenter {
         w: usize,
         h: usize,
         points: &[Point],
+        max_dim: Option<usize>,
         flip_y: bool,
     ) -> Result<Vec<u8>, String> {
-        let max_dim = 960.0f32;
-        let orig_max = (w.max(h)) as f32;
-        let scale = if orig_max > max_dim { max_dim / orig_max } else { 1.0f32 };
+        let scale = match max_dim {
+            Some(m) if m > 0 => {
+                let orig_max = (w.max(h)) as f32;
+                if orig_max > m as f32 { m as f32 / orig_max } else { 1.0f32 }
+            }
+            _ => 1.0f32,
+        };
         let model_w = (((w as f32 * scale).round() as usize).max(32) / 16) * 16;
         let model_h = (((h as f32 * scale).round() as usize).max(32) / 16) * 16;
 
@@ -206,5 +215,6 @@ impl RitmSegmenter {
 
         Ok(out_mask)
     }
+
 
 }
