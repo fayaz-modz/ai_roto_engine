@@ -16,7 +16,7 @@ impl RitmSegmenter {
 
     pub fn predict_rgb(&mut self, img: &RgbImage, points: &[Point]) -> Result<GrayImage, String> {
         let (orig_w, orig_h) = img.dimensions();
-        let max_dim = 480.0f32;
+        let max_dim = 960.0f32;
         let orig_max = (orig_w.max(orig_h)) as f32;
         let scale = if orig_max > max_dim { max_dim / orig_max } else { 1.0f32 };
         let model_w = (((orig_w as f32 * scale).round() as usize).max(32) / 16) * 16;
@@ -41,7 +41,7 @@ impl RitmSegmenter {
         }
 
         let mut coord_vec = vec![0.0f32; 3 * num_pixels];
-        let r = (6.0f32 * scale).round().max(3.0) as i64;
+        let r = 4i64;
         let r_sq = r * r;
 
         for pt in points {
@@ -79,20 +79,31 @@ impl RitmSegmenter {
         let (_, out_slice) = outputs[0].try_extract_tensor::<f32>()
             .map_err(|e| e.to_string())?;
 
-        let mut raw_mask = GrayImage::new(model_w as u32, model_h as u32);
-        for y in 0..model_h {
-            for x in 0..model_w {
-                let prob = out_slice[y * model_w + x];
+        let mut out_mask = GrayImage::new(orig_w, orig_h);
+        for orig_y in 0..orig_h {
+            let my_f = (orig_y as f32 / (orig_h - 1).max(1) as f32) * (model_h - 1) as f32;
+            let y0 = (my_f.floor() as usize).min(model_h - 1);
+            let y1 = (y0 + 1).min(model_h - 1);
+            let wy = my_f - y0 as f32;
+
+            for orig_x in 0..orig_w {
+                let mx_f = (orig_x as f32 / (orig_w - 1).max(1) as f32) * (model_w - 1) as f32;
+                let x0 = (mx_f.floor() as usize).min(model_w - 1);
+                let x1 = (x0 + 1).min(model_w - 1);
+                let wx = mx_f - x0 as f32;
+
+                let p00 = out_slice[y0 * model_w + x0];
+                let p01 = out_slice[y0 * model_w + x1];
+                let p10 = out_slice[y1 * model_w + x0];
+                let p11 = out_slice[y1 * model_w + x1];
+
+                let prob = (p00 * (1.0 - wx) + p01 * wx) * (1.0 - wy) + (p10 * (1.0 - wx) + p11 * wx) * wy;
                 let val = if prob > 0.5 { 255u8 } else { 0u8 };
-                raw_mask.put_pixel(x as u32, y as u32, Luma([val]));
+                out_mask.put_pixel(orig_x, orig_y, Luma([val]));
             }
         }
 
-        if orig_w != model_w as u32 || orig_h != model_h as u32 {
-            Ok(image::imageops::resize(&raw_mask, orig_w, orig_h, image::imageops::FilterType::Triangle))
-        } else {
-            Ok(raw_mask)
-        }
+        Ok(out_mask)
     }
 
     pub fn predict_rgba_raw(
@@ -103,7 +114,7 @@ impl RitmSegmenter {
         points: &[Point],
         flip_y: bool,
     ) -> Result<Vec<u8>, String> {
-        let max_dim = 480.0f32;
+        let max_dim = 960.0f32;
         let orig_max = (w.max(h)) as f32;
         let scale = if orig_max > max_dim { max_dim / orig_max } else { 1.0f32 };
         let model_w = (((w as f32 * scale).round() as usize).max(32) / 16) * 16;
@@ -126,7 +137,7 @@ impl RitmSegmenter {
         }
 
         let mut coord_vec = vec![0.0f32; 3 * num_pixels];
-        let r = (6.0f32 * scale).round().max(3.0) as i64;
+        let r = 4i64;
         let r_sq = r * r;
 
         for pt in points {
@@ -171,10 +182,23 @@ impl RitmSegmenter {
         let mut out_mask = vec![0u8; w * h];
         for orig_y in 0..h {
             let dst_y = if flip_y { h - 1 - orig_y } else { orig_y };
-            let my = ((orig_y as f32 / h as f32) * (model_h - 1) as f32).round() as usize;
+            let my_f = (orig_y as f32 / (h - 1).max(1) as f32) * (model_h - 1) as f32;
+            let y0 = (my_f.floor() as usize).min(model_h - 1);
+            let y1 = (y0 + 1).min(model_h - 1);
+            let wy = my_f - y0 as f32;
+
             for orig_x in 0..w {
-                let mx = ((orig_x as f32 / w as f32) * (model_w - 1) as f32).round() as usize;
-                let prob = out_slice[my * model_w + mx];
+                let mx_f = (orig_x as f32 / (w - 1).max(1) as f32) * (model_w - 1) as f32;
+                let x0 = (mx_f.floor() as usize).min(model_w - 1);
+                let x1 = (x0 + 1).min(model_w - 1);
+                let wx = mx_f - x0 as f32;
+
+                let p00 = out_slice[y0 * model_w + x0];
+                let p01 = out_slice[y0 * model_w + x1];
+                let p10 = out_slice[y1 * model_w + x0];
+                let p11 = out_slice[y1 * model_w + x1];
+
+                let prob = (p00 * (1.0 - wx) + p01 * wx) * (1.0 - wy) + (p10 * (1.0 - wx) + p11 * wx) * wy;
                 let val = if prob > 0.5 { 255u8 } else { 0u8 };
                 out_mask[dst_y * w + orig_x] = val;
             }
@@ -182,4 +206,5 @@ impl RitmSegmenter {
 
         Ok(out_mask)
     }
+
 }
