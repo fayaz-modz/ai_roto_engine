@@ -15,14 +15,25 @@ impl RitmSegmenter {
     }
 
     pub fn predict_rgb(&mut self, img: &RgbImage, points: &[Point]) -> Result<GrayImage, String> {
-        let (w, h) = img.dimensions();
-        let num_pixels = (w * h) as usize;
+        let (orig_w, orig_h) = img.dimensions();
+        let max_dim = 480.0f32;
+        let orig_max = (orig_w.max(orig_h)) as f32;
+        let scale = if orig_max > max_dim { max_dim / orig_max } else { 1.0f32 };
+        let model_w = (((orig_w as f32 * scale).round() as usize).max(32) / 16) * 16;
+        let model_h = (((orig_h as f32 * scale).round() as usize).max(32) / 16) * 16;
 
+        let resized_img = if orig_w as usize != model_w || orig_h as usize != model_h {
+            image::imageops::resize(img, model_w as u32, model_h as u32, image::imageops::FilterType::Triangle)
+        } else {
+            img.clone()
+        };
+
+        let num_pixels = model_w * model_h;
         let mut img_vec = vec![0.0f32; 3 * num_pixels];
-        for y in 0..h as usize {
-            for x in 0..w as usize {
-                let p = img.get_pixel(x as u32, y as u32);
-                let idx = y * w as usize + x;
+        for y in 0..model_h {
+            for x in 0..model_w {
+                let p = resized_img.get_pixel(x as u32, y as u32);
+                let idx = y * model_w + x;
                 img_vec[0 * num_pixels + idx] = p[0] as f32 / 255.0;
                 img_vec[1 * num_pixels + idx] = p[1] as f32 / 255.0;
                 img_vec[2 * num_pixels + idx] = p[2] as f32 / 255.0;
@@ -30,36 +41,36 @@ impl RitmSegmenter {
         }
 
         let mut coord_vec = vec![0.0f32; 3 * num_pixels];
-        let r = 6i64;
+        let r = (6.0f32 * scale).round().max(3.0) as i64;
         let r_sq = r * r;
 
         for pt in points {
             let cx = pt.x.clamp(0.0, 1.0);
             let cy = pt.y.clamp(0.0, 1.0);
-            let px = (cx * (w - 1) as f32).round() as i64;
-            let py = (cy * (h - 1) as f32).round() as i64;
+            let px = (cx * (model_w - 1) as f32).round() as i64;
+            let py = (cy * (model_h - 1) as f32).round() as i64;
             let ch = if pt.is_positive() { 1 } else { 2 };
 
             let y_min = (py - r).max(0) as usize;
-            let y_max = (py + r).min(h as i64 - 1) as usize;
+            let y_max = (py + r).min(model_h as i64 - 1) as usize;
             let x_min = (px - r).max(0) as usize;
-            let x_max = (px + r).min(w as i64 - 1) as usize;
+            let x_max = (px + r).min(model_w as i64 - 1) as usize;
 
             for y in y_min..=y_max {
                 for x in x_min..=x_max {
                     let dy = y as i64 - py;
                     let dx = x as i64 - px;
                     if dx * dx + dy * dy <= r_sq {
-                        let idx = y * w as usize + x;
+                        let idx = y * model_w + x;
                         coord_vec[ch * num_pixels + idx] = 1.0;
                     }
                 }
             }
         }
 
-        let img_val = ort::value::Tensor::from_array(([1, 3, h as usize, w as usize], img_vec))
+        let img_val = ort::value::Tensor::from_array(([1, 3, model_h, model_w], img_vec))
             .map_err(|e| e.to_string())?;
-        let coord_val = ort::value::Tensor::from_array(([1, 3, h as usize, w as usize], coord_vec))
+        let coord_val = ort::value::Tensor::from_array(([1, 3, model_h, model_w], coord_vec))
             .map_err(|e| e.to_string())?;
 
         let outputs = self.session.run(ort::inputs![img_val, coord_val])
@@ -68,16 +79,20 @@ impl RitmSegmenter {
         let (_, out_slice) = outputs[0].try_extract_tensor::<f32>()
             .map_err(|e| e.to_string())?;
 
-        let mut mask = GrayImage::new(w, h);
-        for y in 0..h as usize {
-            for x in 0..w as usize {
-                let prob = out_slice[y * w as usize + x];
+        let mut raw_mask = GrayImage::new(model_w as u32, model_h as u32);
+        for y in 0..model_h {
+            for x in 0..model_w {
+                let prob = out_slice[y * model_w + x];
                 let val = if prob > 0.5 { 255u8 } else { 0u8 };
-                mask.put_pixel(x as u32, y as u32, Luma([val]));
+                raw_mask.put_pixel(x as u32, y as u32, Luma([val]));
             }
         }
 
-        Ok(mask)
+        if orig_w != model_w as u32 || orig_h != model_h as u32 {
+            Ok(image::imageops::resize(&raw_mask, orig_w, orig_h, image::imageops::FilterType::Triangle))
+        } else {
+            Ok(raw_mask)
+        }
     }
 
     pub fn predict_rgba_raw(
@@ -88,14 +103,22 @@ impl RitmSegmenter {
         points: &[Point],
         flip_y: bool,
     ) -> Result<Vec<u8>, String> {
-        let num_pixels = w * h;
+        let max_dim = 480.0f32;
+        let orig_max = (w.max(h)) as f32;
+        let scale = if orig_max > max_dim { max_dim / orig_max } else { 1.0f32 };
+        let model_w = (((w as f32 * scale).round() as usize).max(32) / 16) * 16;
+        let model_h = (((h as f32 * scale).round() as usize).max(32) / 16) * 16;
+
+        let num_pixels = model_w * model_h;
         let mut img_vec = vec![0.0f32; 3 * num_pixels];
 
-        for y in 0..h {
-            let src_y = if flip_y { h - 1 - y } else { y };
-            for x in 0..w {
-                let src_idx = (src_y * w + x) * 4;
-                let dst_idx = y * w + x;
+        for y in 0..model_h {
+            let orig_y = ((y as f32 / model_h as f32) * h as f32).min((h - 1) as f32) as usize;
+            let src_y = if flip_y { h - 1 - orig_y } else { orig_y };
+            for x in 0..model_w {
+                let orig_x = ((x as f32 / model_w as f32) * w as f32).min((w - 1) as f32) as usize;
+                let src_idx = (src_y * w + orig_x) * 4;
+                let dst_idx = y * model_w + x;
                 img_vec[0 * num_pixels + dst_idx] = rgba_slice[src_idx + 0];
                 img_vec[1 * num_pixels + dst_idx] = rgba_slice[src_idx + 1];
                 img_vec[2 * num_pixels + dst_idx] = rgba_slice[src_idx + 2];
@@ -103,40 +126,40 @@ impl RitmSegmenter {
         }
 
         let mut coord_vec = vec![0.0f32; 3 * num_pixels];
-        let r = 6i64;
+        let r = (6.0f32 * scale).round().max(3.0) as i64;
         let r_sq = r * r;
 
         for pt in points {
             let cx = pt.x.clamp(0.0, 1.0);
             let cy = pt.y.clamp(0.0, 1.0);
-            let px = (cx * (w - 1) as f32).round() as i64;
+            let px = (cx * (model_w - 1) as f32).round() as i64;
             let py = if flip_y {
-                ((1.0 - cy) * (h - 1) as f32).round() as i64
+                ((1.0 - cy) * (model_h - 1) as f32).round() as i64
             } else {
-                (cy * (h - 1) as f32).round() as i64
+                (cy * (model_h - 1) as f32).round() as i64
             };
             let ch = if pt.is_positive() { 1 } else { 2 };
 
             let y_min = (py - r).max(0) as usize;
-            let y_max = (py + r).min(h as i64 - 1) as usize;
+            let y_max = (py + r).min(model_h as i64 - 1) as usize;
             let x_min = (px - r).max(0) as usize;
-            let x_max = (px + r).min(w as i64 - 1) as usize;
+            let x_max = (px + r).min(model_w as i64 - 1) as usize;
 
             for y in y_min..=y_max {
                 for x in x_min..=x_max {
                     let dy = y as i64 - py;
                     let dx = x as i64 - px;
                     if dx * dx + dy * dy <= r_sq {
-                        let idx = y * w + x;
+                        let idx = y * model_w + x;
                         coord_vec[ch * num_pixels + idx] = 1.0;
                     }
                 }
             }
         }
 
-        let img_val = ort::value::Tensor::from_array(([1, 3, h, w], img_vec))
+        let img_val = ort::value::Tensor::from_array(([1, 3, model_h, model_w], img_vec))
             .map_err(|e| e.to_string())?;
-        let coord_val = ort::value::Tensor::from_array(([1, 3, h, w], coord_vec))
+        let coord_val = ort::value::Tensor::from_array(([1, 3, model_h, model_w], coord_vec))
             .map_err(|e| e.to_string())?;
 
         let outputs = self.session.run(ort::inputs![img_val, coord_val])
@@ -145,13 +168,15 @@ impl RitmSegmenter {
         let (_, out_slice) = outputs[0].try_extract_tensor::<f32>()
             .map_err(|e| e.to_string())?;
 
-        let mut out_mask = vec![0u8; num_pixels];
-        for y in 0..h {
-            let dst_y = if flip_y { h - 1 - y } else { y };
-            for x in 0..w {
-                let prob = out_slice[y * w + x];
+        let mut out_mask = vec![0u8; w * h];
+        for orig_y in 0..h {
+            let dst_y = if flip_y { h - 1 - orig_y } else { orig_y };
+            let my = ((orig_y as f32 / h as f32) * (model_h - 1) as f32).round() as usize;
+            for orig_x in 0..w {
+                let mx = ((orig_x as f32 / w as f32) * (model_w - 1) as f32).round() as usize;
+                let prob = out_slice[my * model_w + mx];
                 let val = if prob > 0.5 { 255u8 } else { 0u8 };
-                out_mask[dst_y * w + x] = val;
+                out_mask[dst_y * w + orig_x] = val;
             }
         }
 

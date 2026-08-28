@@ -1,7 +1,10 @@
 [package]
 name = "ai_roto_engine"
-version = "1.0.0"
+version = "1.2.0"
 edition = "2021"
+authors = ["Fayaz Mohammad"]
+license = "GPL-2.0-or-later"
+description = "High-performance native AI rotoscoping, segmentation and edge matting engine"
 
 [lib]
 name = "ai_roto"
